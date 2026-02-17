@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,28 +93,26 @@ func ParseFile(path string) ([]Message, error) {
 // Parse reads messages from a reader.
 func Parse(r io.Reader) ([]Message, error) {
 	var messages []Message
-	scanner := bufio.NewScanner(r)
+	reader := bufio.NewReaderSize(r, 64*1024)
 
-	// Set a larger buffer for long lines.
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			line = bytes.TrimRight(line, "\r\n")
+			if len(line) > 0 {
+				var msg Message
+				if jsonErr := json.Unmarshal(line, &msg); jsonErr == nil {
+					messages = append(messages, msg)
+				}
+			}
 		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
 
-		var msg Message
-		if err := json.Unmarshal(line, &msg); err != nil {
-			// Skip malformed lines.
-			continue
+			return messages, fmt.Errorf("reader error: %w", err)
 		}
-		messages = append(messages, msg)
-	}
-
-	if err := scanner.Err(); err != nil {
-		return messages, fmt.Errorf("scanner error: %w", err)
 	}
 
 	return messages, nil
